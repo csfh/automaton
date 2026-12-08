@@ -45,6 +45,8 @@ restart the game.
 Offline, from the repository root: `lua5.1 tools/test_logic.lua` (the decisions and flows) and
 `lua5.1 tools/test_load.lua` (the files load, the events, the Settings page). Lint: `luacheck src tools`.
 
-## Licence
+## License
 
-MIT, see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). Copyright (c) 2026 Christoffer Hallas.
+
+If you send a pull request or other contribution, you agree to the [CLA](CLA.md).
