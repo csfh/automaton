@@ -1,0 +1,148 @@
+-- Offline smoke test: every file in Automaton.toc loads into a small stub game, the events a session sends are
+-- listened to, and the page in the game's Settings has its ten switches, all on at first but Repair with guild funds.
+--   lua5.1 tools/test_load.lua
+
+local here = (arg and arg[0] or ""):match("^(.*)/[^/]*$") or "."
+local src = here .. "/../src/"
+local passed, failed = 0, 0
+local function check(ok, what)
+    if ok then passed = passed + 1 else failed = failed + 1; print("FAIL: " .. what) end
+end
+local function is(got, want, what)
+    check(got == want, ("%s: got %s, wanted %s"):format(what, tostring(got), tostring(want)))
+end
+
+local files, meta = {}, {}
+for line in io.lines(src .. "Automaton.toc") do
+    local key, value = line:match("^## ([%w%-]+): (.*)$")
+    if key then meta[key] = value end
+    if line:match("%.lua%s*$") then files[#files + 1] = line:match("^%s*(.-)%s*$") end
+end
+is(table.concat(files, ","), "Automaton.lua,Loot.lua,Mail.lua,Quests.lua,Containers.lua,Merchant.lua,Ranks.lua,Settings.lua,Events.lua", "toc order")
+is(meta.Dependencies, nil, "no dependency: Automaton stands alone")
+is(meta.AddonCompartmentFunc, "Automaton_OnAddonCompartmentClick", "a line in the Addon Compartment (checked in full: wow/tools/check_compartment.lua)")
+is(meta.SavedVariables, "AutomatonDB", "its switches are saved")
+
+-- The stub game: frames that keep their events and scripts, and the game's Settings (as Treasure's test has it).
+local function boot(saved)
+    local frames, printed, categories, settings, controls = {}, {}, {}, {}, {}
+    local env = setmetatable({}, { __index = _G })
+    env._G = env
+    env.AutomatonDB = saved
+    env.print = function(text) printed[#printed + 1] = text end
+    env.CreateFrame = function()
+        local f = { events = {}, scripts = {} }
+        function f:RegisterEvent(e) self.events[e] = true end
+        function f:UnregisterEvent(e) self.events[e] = nil end
+        function f:SetScript(name, fn) self.scripts[name] = fn end
+        function f:GetScript(name) return self.scripts[name] end
+        frames[#frames + 1] = f
+        return f
+    end
+    env.GetTime = function() return 0 end
+    env.NUM_BAG_SLOTS = 0
+    env.C_Container = { GetContainerNumSlots = function() return 0 end, GetContainerNumFreeSlots = function() return 0 end }
+    env.GetInboxNumItems = function() return 0 end
+    env.Settings = {
+        VarType = { Boolean = "boolean" },
+        RegisterVerticalLayoutCategory = function(name)
+            local c = { name = name }
+            categories[#categories + 1] = c
+            return c
+        end,
+        RegisterProxySetting = function(_, variable, varType, name, default, get, set)
+            local s = { variable = variable, varType = varType, name = name, default = default, get = get, set = set }
+            settings[#settings + 1] = s
+            return s
+        end,
+        CreateCheckbox = function(_, setting, tooltip) controls[#controls + 1] = { setting = setting, tooltip = tooltip } end,
+        RegisterAddOnCategory = function(c) c.added = true end,
+    }
+    local ns = {}
+    for _, name in ipairs(files) do
+        local chunk = assert(loadfile(src .. name))
+        setfenv(chunk, env)
+        local ok, err = pcall(chunk, "Automaton", ns)
+        check(ok, "runs: " .. name .. " " .. tostring(err or ""))
+    end
+    local events = ns.frame
+    local function fire(event, ...) events.scripts.OnEvent(events, event, ...) end
+    env.C_CVar = { GetCVar = function() return "0" end, SetCVar = function() end }
+    return { env = env, ns = ns, events = events, fire = fire, printed = printed, categories = categories,
+        settings = settings, controls = controls, frames = frames }
+end
+
+local w = boot(nil)
+check(w.events and w.events.scripts.OnEvent, "Events.lua made its frame, and it listens")
+for _, event in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "QUEST_ACCEPTED",
+    "QUEST_PROGRESS", "QUEST_COMPLETE", "MAIL_SHOW", "MAIL_INBOX_UPDATE", "MAIL_FAILED", "UI_ERROR_MESSAGE", "MAIL_CLOSED", "BAG_UPDATE_DELAYED",
+    "LOOT_OPENED", "LOOT_CLOSED", "LOOT_READY", "LOOT_SLOT_CLEARED", "PLAYER_REGEN_ENABLED", "MERCHANT_SHOW", "MERCHANT_CLOSED", "PLAYER_MONEY", "LEARNED_SPELL_IN_SKILL_LINE", "SPELLS_CHANGED", "BANKFRAME_OPENED", "TRADE_SHOW" }) do
+    check(w.events.events[event], "listens to " .. event)
+end
+check(not w.events.events.GET_ITEM_INFO_RECEIVED, "nothing left over from the old page")
+-- every event any of Automaton's frames listens to once loaded: exactly these, no more, no fewer
+local listened = {}
+for _, f in ipairs(w.frames) do for event in pairs(f.events) do listened[#listened + 1] = event end end
+table.sort(listened)
+is(table.concat(listened, ","), "ADDON_LOADED,AUCTION_HOUSE_CLOSED,AUCTION_HOUSE_SHOW,BAG_UPDATE_DELAYED,BANKFRAME_CLOSED," ..
+    "BANKFRAME_OPENED,GOSSIP_SHOW,GUILDBANKFRAME_CLOSED,GUILDBANKFRAME_OPENED,LEARNED_SPELL_IN_SKILL_LINE," ..
+    "LEARNED_SPELL_IN_TAB,LOOT_CLOSED,LOOT_OPENED,LOOT_READY,LOOT_SLOT_CLEARED,MAIL_CLOSED,MAIL_FAILED,MAIL_INBOX_UPDATE," ..
+    "MAIL_SHOW,MERCHANT_CLOSED,MERCHANT_SHOW,PLAYER_INTERACTION_MANAGER_FRAME_HIDE,PLAYER_INTERACTION_MANAGER_FRAME_SHOW," ..
+    "PLAYER_LOGIN,PLAYER_MONEY,PLAYER_REGEN_ENABLED,QUEST_ACCEPTED,QUEST_COMPLETE,QUEST_DETAIL,QUEST_GREETING," ..
+    "QUEST_PROGRESS,SPELLS_CHANGED,TRADE_CLOSED,TRADE_SHOW,UI_ERROR_MESSAGE",
+    "the events listened to, exactly")
+is(#w.categories, 0, "nothing is registered before the addon has loaded")
+
+w.fire("ADDON_LOADED", "SomethingElse")
+is(#w.categories, 0, "another addon's load does nothing")
+w.fire("ADDON_LOADED", "Automaton")
+is(#w.categories, 1, "one page in the game's Settings")
+check(w.categories[1].name == "Automaton" and w.categories[1].added, "... named Automaton, under AddOns")
+is(#w.controls, 10, "ten switches")
+local labels, keys = {}, {}
+for i, s in ipairs(w.settings) do
+    labels[i] = s.name
+    keys[i] = s.variable
+    local on = s.name ~= "Repair with guild funds" -- (the guild's money: off at first)
+    check(s.varType == "boolean" and s.default == on, s.name .. ": a checkbox, " .. (on and "on" or "off") .. " by default")
+    is(s.get(), on, s.name .. (on and ": on" or ": off"))
+    check(type(w.controls[i].tooltip) == "string" and #w.controls[i].tooltip > 0, s.name .. ": has a tooltip")
+end
+is(table.concat(labels, ","), "Accept quests,Hand in quests,Pick the only chat option,Take mail,Open containers,Fast loot," ..
+    "Sell junk,Repair,Repair with guild funds,Update spell ranks",
+    "the switches, in order")
+is(table.concat(keys, ","),
+    "Automaton_accept,Automaton_turnIn,Automaton_gossip,Automaton_mail,Automaton_containers,Automaton_loot," ..
+    "Automaton_junk,Automaton_repair,Automaton_guildRepair,Automaton_ranks",
+    "their variables")
+
+w.settings[3].set(false)
+is(w.env.AutomatonDB.gossip, false, "a switch writes its setting")
+is(w.settings[3].get(), false, "... and reads it back")
+
+w.fire("PLAYER_LOGIN")
+w.fire("GOSSIP_SHOW")
+w.fire("MAIL_SHOW"); w.fire("MAIL_CLOSED")
+w.fire("MERCHANT_SHOW"); w.fire("PLAYER_MONEY"); w.fire("MERCHANT_CLOSED")
+w.fire("BAG_UPDATE_DELAYED")
+is(#w.printed, 0, "a quiet session: no errors said in chat")
+is(w.env.SLASH_AUTOMATON1, nil, "no slash command")
+
+-- the Fast loot switch: off puts the game's auto loot settings back
+local cvars = { autoLootDefault = "0", autoLootRate = "150" }
+w.env.C_CVar = { GetCVar = function(n) return cvars[n] end, SetCVar = function(n, v) cvars[n] = tostring(v) end }
+w.env.AutomatonDB.lootSaved = nil
+w.ns.Loot.sync()
+check(cvars.autoLootDefault == "1" and cvars.autoLootRate == "0", "Fast loot on: Auto Loot on, its rate 0")
+w.settings[6].set(false)
+check(cvars.autoLootDefault == "0" and cvars.autoLootRate == "150", "switched off on the page: the earlier settings are back")
+
+-- an older save (Automaton 0.4, its own keys) does not switch anything off
+local old = boot({ acceptQuests = false, turnInQuests = false, openContainers = false, quiet = true, alwaysSell = {} })
+old.fire("ADDON_LOADED", "Automaton")
+for _, s in ipairs(old.settings) do
+    is(s.get(), s.name ~= "Repair with guild funds", "an older save: " .. s.name .. " as at first")
+end
+
+print(("%d passed, %d failed"):format(passed, failed))
+os.exit(failed == 0 and 0 or 1)

@@ -1,0 +1,20 @@
+## Interface: 16001
+## Title: Automaton
+## Notes: Does the chores at the quest giver, the mailbox and in your bags: accepts and hands in quests, picks an NPC's only chat option, takes your mail, opens the containers in your bags, sells junk and repairs at a vendor, puts newly trained spell ranks on your action bars, and auto loots as fast as the game allows. Hold Shift at an NPC, a mailbox or a vendor to do that visit yourself. A switch per chore is in the game's Settings, under AddOns.
+## Version: 0.10.1
+## IconTexture: Interface\AddOns\Automaton\Media\Automaton
+## AddonCompartmentFunc: Automaton_OnAddonCompartmentClick
+## AddonCompartmentFuncOnEnter: Automaton_OnAddonCompartmentEnter
+## AddonCompartmentFuncOnLeave: Automaton_OnAddonCompartmentLeave
+## SavedVariables: AutomatonDB
+## X-License: MIT
+
+Automaton.lua
+Loot.lua
+Mail.lua
+Quests.lua
+Containers.lua
+Merchant.lua
+Ranks.lua
+Settings.lua
+Events.lua
