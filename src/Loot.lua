@@ -29,13 +29,13 @@ Loot.THRESHOLD = 2    -- the loot threshold when the client does not say (uncomm
 -- Pure decisions
 --------------------------------------------------------------------------------
 
--- The slots to ask for, last first. `slots[i]` = { locked, quality, isCoin } for loot slot i; `masterLoot` whether a
--- master looter hands out what is at or over `threshold`.
+-- The slots to ask for, last first. `slots[i]` = { locked, quality, isCoin, empty } for loot slot i; `masterLoot`
+-- whether a master looter hands out what is at or over `threshold`.
 function Loot.slotsToTake(slots, masterLoot, threshold)
     local take = {}
     for i = #slots, 1, -1 do
         local slot = slots[i]
-        if slot and not slot.locked then
+        if slot and not slot.empty and not slot.locked then
             if not masterLoot or slot.isCoin or (type(slot.quality) == "number" and slot.quality < threshold) then
                 take[#take + 1] = i
             end
@@ -48,15 +48,29 @@ end
 -- The game
 --------------------------------------------------------------------------------
 
-local function count()
+local function slotCount()
     return tonumber(Automaton.call("GetNumLootItems")) or 0
+end
+
+-- Occupied loot slots remaining: GetNumLootItems returns the highest slot index, so cleared lower slots leave nil holes.
+local function count()
+    local n = 0
+    for i = 1, slotCount() do
+        local icon, name = Automaton.call("GetLootSlotInfo", i)
+        if icon ~= nil or name ~= nil then n = n + 1 end
+    end
+    return n
 end
 
 local function readSlots()
     local slots = {}
-    for i = 1, count() do
-        local _, _, _, _, quality, locked, _, _, _, isCoin = Automaton.call("GetLootSlotInfo", i)
-        slots[i] = { quality = quality, locked = locked and true or false, isCoin = isCoin and true or false }
+    for i = 1, slotCount() do
+        local icon, name, _, _, quality, locked, _, _, _, isCoin = Automaton.call("GetLootSlotInfo", i)
+        if icon ~= nil or name ~= nil then
+            slots[i] = { quality = quality, locked = locked and true or false, isCoin = isCoin and true or false }
+        else
+            slots[i] = { empty = true }
+        end
     end
     return slots
 end

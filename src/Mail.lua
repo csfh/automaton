@@ -36,29 +36,36 @@ local SLOTS = 16    -- the most attachments a mail holds
 --------------------------------------------------------------------------------
 
 -- The next thing to do, or nil if nothing is left.
---   headers  { { money, cod, items, isGM, slots = { [n] = itemID } }, ... } in inbox order
---   state    { freeSlots = n, failed = { [itemID] = true }, skip = { [index] = true } (left) }
+--   headers  { { money, cod, items, isGM, sig, slots = { [n] = itemID } }, ... } in inbox order
+--   state    { freeSlots = n, failed = { [itemID] = true }, skip = { [index or sig] = true } (left), slotsOf = fn }
 -- Returns { kind = "money", index } | { kind = "item", index, slot } | { kind = "stop", reason }.
 -- Money is taken from every mail even when the bags are full; only then does a mail with items stop the run.
 function Mail.nextAction(headers, state)
-    local failed, skip = state.failed or {}, state.skip or {}
+    local failed, skip, slotsOf = state.failed or {}, state.skip or {}, state.slotsOf
     local free = state.freeSlots or 0
     local blocked = false
     for i = #headers, 1, -1 do
         local h = headers[i]
-        if (h.cod or 0) <= 0 and not h.isGM and not skip[i] then
-            -- the slots still holding an item the server has not refused, the last first
-            local takeable = {}
-            for n = SLOTS, 1, -1 do
-                local id = h.slots and h.slots[n]
-                if id and not failed[id] then takeable[#takeable + 1] = n end
-            end
+        if (h.cod or 0) <= 0 and not h.isGM and not skip[i] and not (h.sig and skip[h.sig]) then
             if (h.money or 0) > 0 then
                 return { kind = "money", index = i }
             end
-            if #takeable > 0 then
-                if free > 0 then return { kind = "item", index = i, slot = takeable[1] } end
-                blocked = true
+            if h.slots ~= nil or (h.items or 0) > 0 then
+                local slots = h.slots
+                if slots == nil and slotsOf then
+                    slots = slotsOf(i, h)
+                    h.slots = slots
+                end
+                -- the slots still holding an item the server has not refused, the last first
+                local takeable
+                for n = SLOTS, 1, -1 do
+                    local id = slots and slots[n]
+                    if id and not failed[id] then takeable = n; break end
+                end
+                if takeable then
+                    if free > 0 then return { kind = "item", index = i, slot = takeable } end
+                    blocked = true
+                end
             end
         end
     end
@@ -73,26 +80,43 @@ end
 local run -- see Mail.start
 local driver = CreateFrame("Frame")
 
+local function readSlots(i, h)
+    local slots = {}
+    local want = h.items or 0
+    if want <= 0 then return slots end
+    if type(Automaton.api("GetInboxItem")) == "function" then
+        local found = 0
+        for n = 1, SLOTS do
+            local name, itemID = Automaton.call("GetInboxItem", i, n)
+            if name or itemID then
+                slots[n] = itemID or 0
+                found = found + 1
+                if found >= want then break end
+            end
+        end
+    else
+        for n = 1, want do slots[n] = 0 end -- (no word on which: the count's worth, from the first)
+    end
+    return slots
+end
+
+local function mailSignature(sender, subject, money, cod, daysLeft, items)
+    return tostring(sender or "") .. "\0" .. tostring(subject or "") .. "\0"
+        .. tostring(money or 0) .. "\0" .. tostring(cod or 0) .. "\0"
+        .. tostring(daysLeft or 0) .. "\0" .. tostring(items or 0)
+end
+
 local function readHeaders()
     local headers = {}
     local count = Automaton.call("GetInboxNumItems") or 0
     for i = 1, count do
-        local _, _, sender, subject, money, cod, _, items, _, _, _, _, isGM = Automaton.call("GetInboxHeaderInfo", i)
-        local h = {
-            sender = sender, subject = subject, money = money or 0, cod = cod or 0, items = items or 0,
-            isGM = isGM and true or false, slots = {},
+        local _, _, sender, subject, money, cod, daysLeft, items, _, _, _, _, isGM = Automaton.call("GetInboxHeaderInfo", i)
+        money, cod, items = money or 0, cod or 0, items or 0
+        headers[i] = {
+            sender = sender, subject = subject, money = money, cod = cod, items = items,
+            isGM = isGM and true or false,
+            sig = mailSignature(sender, subject, money, cod, daysLeft, items),
         }
-        if h.items > 0 then
-            if type(Automaton.api("GetInboxItem")) == "function" then
-                for n = 1, SLOTS do
-                    local name, itemID = Automaton.call("GetInboxItem", i, n)
-                    if name or itemID then h.slots[n] = itemID or 0 end
-                end
-            else
-                for n = 1, h.items do h.slots[n] = 0 end -- (no word on which: the count's worth, from the first)
-            end
-        end
-        headers[i] = h
     end
     return headers
 end
@@ -130,14 +154,15 @@ local function free(now)
     return not Automaton.call("C_Mail.IsCommandPending")
 end
 
--- Has the last command shown? The mail it went to changed (or TIMEOUT passed, or the server refused it).
-local function shown(headers, now)
+-- Has the last command shown? Checked with at most two API calls before scanning the whole inbox.
+local function sentShown(now)
     local sent = run.sent
-    if not sent then return true end
-    if sent.answered or #headers ~= sent.count then return true end
-    local h = headers[sent.index]
-    if not h or h.money < sent.money or h.items < sent.items then return true end
-    return now - sent.t >= Mail.TIMEOUT
+    if not sent or sent.answered or now - sent.t >= Mail.TIMEOUT then return true end
+    local count = Automaton.call("GetInboxNumItems") or 0
+    if count ~= sent.count then return true end
+    local _, _, _, _, money, _, _, items = Automaton.call("GetInboxHeaderInfo", sent.index)
+    if money == nil and items == nil then return true end
+    return (money or 0) < sent.money or (items or 0) < sent.items
 end
 
 local LOOK = 0.05 -- seconds between reads of the inbox at the most
@@ -150,6 +175,7 @@ local function tick(_, elapsed)
     sinceLook = 0
     local now = Automaton.now()
     if not free(now) then return end
+    if not sentShown(now) then return end
     local headers = readHeaders()
 
     -- items taken: every drop in the inbox's attachments (new mail only ever raises it)
@@ -158,13 +184,13 @@ local function tick(_, elapsed)
     if run.total and total < run.total then run.items = run.items + (run.total - total) end
     run.total = total
 
-    if not shown(headers, now) then return end
     run.sent = nil
 
     local action = Mail.nextAction(headers, {
         freeSlots = Automaton.freeSlots(),
         failed = run.failed,
         skip = run.skip,
+        slotsOf = readSlots,
     })
     if not action then
         idle()
@@ -178,7 +204,7 @@ local function tick(_, elapsed)
     run.same = (run.last == key) and run.same + 1 or 1
     run.last = key
     if run.same > Mail.ATTEMPTS then
-        run.skip[action.index] = true
+        run.skip[h.sig] = true
         run.same, run.last = 0, nil
         Automaton.say(("mail: could not take from \"%s\", left it"):format(tostring(h.subject or h.sender or "?")))
         return

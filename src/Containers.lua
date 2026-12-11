@@ -127,24 +127,21 @@ local function shown(name)
     return not ok or (answer and true or false)
 end
 
-local function state()
-    local window = next(open)
-    if not window then
-        for _, name in ipairs(Containers.WINDOWS) do
-            if shown(name) then window = name; break end
-        end
+-- Short-circuiting busy check so combat, open windows, or a mail run exit before scanning bag free slots or unit state.
+local function isBusy()
+    if next(open) then return true end
+    if Automaton.Mail.running() then return true end
+    if Automaton.call("InCombatLockdown") then return true end
+    if looting then return true end
+    for _, name in ipairs(Containers.WINDOWS) do
+        if shown(name) then return true end
     end
-    return {
-        window = window,
-        mail = Automaton.Mail.running(),
-        combat = Automaton.call("InCombatLockdown"),
-        casting = Automaton.call("UnitCastingInfo", "player") or Automaton.call("UnitChannelInfo", "player"),
-        targeting = Automaton.call("SpellIsTargeting"),
-        looting = looting,
-        cursor = Automaton.call("CursorHasItem"),
-        dead = Automaton.call("UnitIsDeadOrGhost", "player"),
-        full = Automaton.freeSlots() == 0,
-    }
+    if Automaton.call("UnitCastingInfo", "player") or Automaton.call("UnitChannelInfo", "player") then return true end
+    if Automaton.call("SpellIsTargeting") then return true end
+    if Automaton.call("CursorHasItem") then return true end
+    if Automaton.call("UnitIsDeadOrGhost", "player") then return true end
+    if Automaton.freeSlots() == 0 then return true end
+    return false
 end
 
 -- The game's words for a locked box, in the player's language.
@@ -216,32 +213,36 @@ local function unlocked(entry)
     return true
 end
 
--- Every container that may be opened now, in bag order.
-local function candidates()
-    local found = {}
+-- The first eligible, untried, unlocked container in bag order (stops before scanning or tooltip-checking later bags).
+local function nextCandidate(now)
     for _, bag in ipairs(Automaton.bags()) do
         for slot = 1, Automaton.numSlots(bag) do
             local info = Automaton.itemInfo(bag, slot)
             if Containers.shouldOpen(info, session) then
-                local entry = { bag = bag, slot = slot, itemID = info.itemID, count = tonumber(info.stackCount) or 1,
-                    key = bag .. ":" .. slot .. ":" .. info.itemID }
-                if unlocked(entry) then found[#found + 1] = entry end
+                local key = bag .. ":" .. slot .. ":" .. info.itemID
+                local at = session.tried[key]
+                if not (at and now - at < Containers.TRY_WINDOW) then
+                    local entry = { bag = bag, slot = slot, itemID = info.itemID, count = tonumber(info.stackCount) or 1,
+                        key = key }
+                    if unlocked(entry) then return entry end
+                end
             end
         end
     end
-    return found
+    return nil
 end
 
 -- One pass: settle the last try, then open the next container, if any. True if one was opened.
 function Containers.pass()
     if not ready or not Automaton.db().containers then return false end
-    if Containers.busy(state()) then return false end
+    if isBusy() then return false end
+    local now = Automaton.now()
     local p = session.pending
-    if p and Containers.settle(session, Automaton.itemInfo(p.bag, p.slot), Automaton.now()) == "wait" then return false end
-    local entry = Automaton.pick(candidates(), session.tried, Automaton.now(), Containers.TRY_WINDOW)
+    if p and Containers.settle(session, Automaton.itemInfo(p.bag, p.slot), now) == "wait" then return false end
+    local entry = nextCandidate(now)
     if not entry then return false end
-    session.tried[entry.key] = Automaton.now()
-    local mine = { bag = entry.bag, slot = entry.slot, key = entry.key, itemID = entry.itemID, count = entry.count, at = Automaton.now() }
+    session.tried[entry.key] = now
+    local mine = { bag = entry.bag, slot = entry.slot, key = entry.key, itemID = entry.itemID, count = entry.count, at = now }
     session.pending = mine
     Automaton.useItem(entry.bag, entry.slot)
     -- a container that does not open may change nothing in the bags: no bag event then, so look again after a while

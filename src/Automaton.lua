@@ -77,16 +77,15 @@ end
 
 -- Every answer that function gives, or nil when it is missing or the call errors. (A yes or no from an older client
 -- may be 1 or nil rather than true or false: callers only test those for truth.)
-local function pack(...)
-    return { n = select("#", ...), ... }
+local function finish(ok, ...)
+    if ok then return ... end
+    return nil
 end
 
 function Automaton.call(path, ...)
     local func = Automaton.api(path)
     if type(func) ~= "function" then return nil end
-    local result = pack(pcall(func, ...))
-    if not result[1] then return nil end
-    return unpack(result, 2, result.n)
+    return finish(pcall(func, ...))
 end
 
 -- True when that function is there and ran; false when it is missing or the call errors.

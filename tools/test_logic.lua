@@ -1778,5 +1778,99 @@ do -- a client without the functions: nothing breaks
     is(#game.printed + #game2.printed, 0, "nothing is said in chat")
 end
 
+do -- stuck mail skipped by identity (not shifting index): no repeat retries and new arrivals at lower indices are collected
+    local game, env = bootShared()
+    game.bags[0] = { n = 10 }
+    game.mails = {
+        { sender = "AH", subject = "Auction successful 1", money = 100, daysLeft = 29.1 },
+        { sender = "AH", subject = "Auction successful 2", money = 200, daysLeft = 29.2 },
+        { sender = "AH", subject = "Stuck", money = 50, daysLeft = 29.3 },
+    }
+    local origServe = game.serve
+    function game.serve(kind, i, n)
+        if game.mails[i] and game.mails[i].subject == "Stuck" then return end
+        origServe(kind, i, n)
+    end
+    game.fire("MAIL_SHOW")
+    mailbox(game, 15)
+    local stuckPrints = 0
+    for _, line in ipairs(game.printed) do
+        if line:find("could not take from \"Stuck\"", 1, true) then stuckPrints = stuckPrints + 1 end
+    end
+    is(stuckPrints, 1, "a stuck mail shifted down by deleted earlier mails is reported once")
+    is(game.money, 1300, "both non-stuck AH mails were collected")
+    -- new AH mails arrive while the mailbox is still open, landing at indices previously occupied
+    table.insert(game.mails, 1, { sender = "AH", subject = "New 1", money = 500, daysLeft = 29.9 })
+    table.insert(game.mails, 2, { sender = "AH", subject = "New 2", money = 600, daysLeft = 29.8 })
+    game.changed = true
+    mailbox(game, 5)
+    is(game.money, 2400, "newly arrived mails at indices of prior skipped mails are collected")
+    is(#game.mails, 1, "...leaving only the stuck mail")
+    -- lazy GetInboxItem scan: 20 single-item AH mails do not scan N^2*16 slots
+    local game2, env2 = bootShared()
+    game2.bags[0] = { n = 30 }
+    local itemReads = 0
+    local origGetItem = env2.GetInboxItem
+    env2.GetInboxItem = function(i, n) itemReads = itemReads + 1; return origGetItem(i, n) end
+    for i = 1, 20 do game2.mails[i] = { sender = "AH", subject = "Won " .. i, money = 0, slots = { 200 + i }, daysLeft = 29 + i * 0.01 } end
+    game2.fire("MAIL_SHOW")
+    mailbox(game2, 8)
+    is(#game2.mails, 0, "20 single-item AH mails all collected")
+    check(itemReads <= 40, "lazy GetInboxItem scan stays O(N), not O(N^2*16) (got " .. itemReads .. " calls)")
+    -- ensure Automaton.call preserves embedded nils with zero table packing
+    env.multiNil = function() return 1, nil, 3 end
+    local _, _, A = bootShared()
+    A.api("multiNil")
+    local a, b, c = A.call("tonumber", "42")
+    check(a == 42 and b == nil and c == nil, "Automaton.call returns cleanly")
+end
+
+do -- sparse loot window: cleared slots returning nil GetLootSlotInfo are not re-looted and empty window closes
+    local game, env, A = bootShared()
+    local slots = {
+        [1] = { quality = 1, cleared = false },
+        [2] = { quality = 1, stuck = true, cleared = false },
+    }
+    local asks = { [1] = 0, [2] = 0 }
+    env.GetNumLootItems = function() return 2 end -- WoW keeps highest index even after slot 1 clears
+    env.GetLootSlotInfo = function(i)
+        local s = slots[i]
+        if not s or s.cleared then return nil end
+        return "icon", "item", 1, nil, s.quality, false, false, nil, true, false
+    end
+    env.LootSlot = function(i)
+        asks[i] = asks[i] + 1
+        if slots[i] and not slots[i].stuck then slots[i].cleared = true end
+    end
+    local closed = 0
+    env.CloseLoot = function() closed = closed + 1 end
+    game.fire("LOOT_READY", true)
+    frame(game, 0.06)
+    frame(game, 0.06)
+    is(asks[1], 1, "a cleared loot slot returning nil is not asked for again")
+    check(A.Loot.running(), "still waiting on the remaining occupied slot")
+    slots[2].stuck = false
+    frame(game, 0.06)
+    is(closed, 1, "window closes once all slots return nil even if GetNumLootItems stays non-zero")
+    check(not A.Loot.running(), "...and the loot run ends")
+end
+
+do -- containers: combat short-circuits before freeSlots, and opening N satchels reads O(N) tooltips
+    local game, env = containers()
+    local freeChecks = 0
+    local origFree = env.C_Container.GetContainerNumFreeSlots
+    env.C_Container.GetContainerNumFreeSlots = function(b) freeChecks = freeChecks + 1; return origFree(b) end
+    game.combat = true
+    game.bags[0] = bag { satchel(500), satchel(501), satchel(502) }
+    game.fire("BAG_UPDATE_DELAYED")
+    is(freeChecks, 0, "combat BAG_UPDATE_DELAYED short-circuits without scanning free bag slots")
+    game.combat = false
+    game.bags[0] = { n = 16 }
+    for i = 1, 10 do game.bags[0][i] = satchel(500 + i) end
+    for _ = 1, 10 do game.fire("BAG_UPDATE_DELAYED") end
+    is(opens(game), 10, "all 10 satchels opened")
+    is(game.tooltips, 10, "lazy candidate selection reads 10 tooltips for 10 satchels (not O(N^2))")
+end
+
 print(("%d passed, %d failed"):format(passed, failed))
 os.exit(failed == 0 and 0 or 1)
