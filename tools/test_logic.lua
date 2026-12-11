@@ -1022,6 +1022,85 @@ do -- Shift pauses the visit
     is(calls(game), "gossip-offer 21", "...and another NPC is automated again")
 end
 
+do -- secret UnitGUID values (in instances / combat restrictions): never compared or stored
+    local secretMT = { __eq = function() error("attempt to compare field 'npc' (a secret string value)") end }
+    local function secret() return setmetatable({}, secretMT) end
+
+    local game, env, A = bootShared()
+    env.issecretvalue = function(v) return type(v) == "table" and getmetatable(v) == secretMT end
+    env.UnitGUID = function() return secret() end
+
+    -- pure Quests.pause tolerates secret values directly and never keeps one in state.npc
+    local st = { npc = secret(), seen = 100, paused = true }
+    local ok, paused = pcall(A.Quests.pause, st, 101, secret(), false)
+    check(ok and paused == true, "Quests.pause: secret npc values do not error and keep the visit paused")
+    is(st.npc, nil, "Quests.pause: secret npc is not stored in state")
+
+    -- multi-window quest flow with secret NPC GUIDs succeeds without error
+    game.gossipAvailable = { { questID = 21 } }
+    game.questTitle, game.questID, game.questMoney, game.choices, game.completable = "Wolves", 21, 0, 0, true
+    game.fire("GOSSIP_SHOW")
+    game.fire("QUEST_DETAIL")
+    game.fire("QUEST_PROGRESS")
+    game.fire("QUEST_COMPLETE")
+    is(calls(game), "gossip-offer 21;accept;complete;reward 0", "secret UnitGUID: every quest window runs without error")
+
+    -- Shift pause still holds across windows and expires after PAUSE_IDLE when GUIDs are secret
+    game.calls = {}
+    game.shift = true
+    game.fire("QUEST_DETAIL")
+    game.shift = false
+    game.time = game.time + 5
+    game.fire("QUEST_PROGRESS")
+    is(#game.calls, 0, "secret UnitGUID: Shift pauses the visit across windows")
+    game.time = game.time + 31
+    game.fire("QUEST_PROGRESS")
+    is(calls(game), "complete", "secret UnitGUID: pause expires after PAUSE_IDLE")
+
+    -- readable questnpc GUID or creature ID still distinguishes NPCs when UnitGUID("npc") is secret
+    local game2, env2 = bootShared()
+    env2.issecretvalue = function(v) return type(v) == "table" and getmetatable(v) == secretMT end
+    local npcGuid, questNpcGuid = secret(), "questnpc-1"
+    env2.UnitGUID = function(unit) return unit == "npc" and npcGuid or questNpcGuid end
+    game2.gossipAvailable = { { questID = 31 } }
+    game2.shift = true
+    game2.fire("GOSSIP_SHOW")
+    game2.shift = false
+    game2.fire("QUEST_DETAIL")
+    is(#game2.calls, 0, "secret npc with readable questnpc: Shift holds for the visit")
+    questNpcGuid = "questnpc-2"
+    game2.fire("GOSSIP_SHOW")
+    is(calls(game2), "gossip-offer 31", "secret npc with readable questnpc: another NPC is a new visit")
+
+    -- when both GUIDs are secret, a readable creature ID distinguishes NPCs in instances
+    local game3, env3 = bootShared()
+    env3.issecretvalue = function(v) return type(v) == "table" and getmetatable(v) == secretMT end
+    local creatureId = 10506
+    env3.UnitGUID = function() return secret() end
+    env3.C_CreatureInfo = { GetCreatureID = function() return creatureId end }
+    game3.gossipAvailable = { { questID = 41 } }
+    game3.shift = true
+    game3.fire("GOSSIP_SHOW")
+    game3.shift = false
+    game3.fire("QUEST_DETAIL")
+    is(#game3.calls, 0, "secret GUID with creature ID: Shift holds for the same NPC")
+    creatureId = 10507
+    game3.fire("GOSSIP_SHOW")
+    is(calls(game3), "gossip-offer 41", "secret GUID with creature ID: another NPC starts a new visit")
+
+    -- a secret or non-positive creature ID is ignored safely
+    local game4, env4 = bootShared()
+    env4.issecretvalue = function(v) return type(v) == "table" and getmetatable(v) == secretMT end
+    env4.UnitGUID = function() return secret() end
+    env4.UnitCreatureID = function() return secret() end
+    env4.C_CreatureInfo = { GetCreatureID = function() return -1 end }
+    game4.gossipAvailable = { { questID = 51 } }
+    game4.questTitle, game4.questID = "Boars", 51
+    game4.fire("GOSSIP_SHOW")
+    game4.fire("QUEST_DETAIL")
+    is(calls(game4), "gossip-offer 51;accept", "secret or non-positive creature ID: ignored without error")
+end
+
 do -- the older greeting window: by position, a quest only opened when complete
     local game = quests()
     game.greeting = { available = { "Wolves", "Boars" }, active = { { "Lost Ring", 31 }, { "Mail Run", 32 } } }

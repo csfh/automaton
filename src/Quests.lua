@@ -67,7 +67,9 @@ end
 -- The pause lasts for the whole visit, whatever the key does after: until another NPC is talked to, or nothing has
 -- opened for PAUSE_IDLE seconds. Holding Shift at any window starts it.
 function Quests.pause(state, now, npc, shiftDown)
-    if state.npc ~= npc or (state.seen and now - state.seen > Quests.PAUSE_IDLE) then state.paused = false end
+    npc = Automaton.readable(npc)
+    local previous = Automaton.readable(state.npc)
+    if previous ~= npc or (state.seen and now - state.seen > Quests.PAUSE_IDLE) then state.paused = false end
     state.npc, state.seen = npc, now
     if shiftDown then state.paused = true end
     return state.paused == true
@@ -81,9 +83,34 @@ local tried = {}       -- entry key -> time it was opened
 local pauseState = {}
 local accepting        -- the quest detail being accepted: { id, title }, said once the game confirms it
 
+local function positive(id)
+    if type(id) == "number" and id > 0 then return id end
+    return nil
+end
+
+local function creatureIdOf(guid)
+    if guid == nil then return nil end
+    return positive(Automaton.readable(Automaton.call("C_CreatureInfo.GetCreatureID", guid)))
+end
+
+-- An identifier for the NPC being talked to that can be compared and kept across windows, or nil when none is readable.
+-- UnitGUID can return a secret string inside instances or under combat restrictions; a readable creature ID stands in
+-- when available so Shift-pause still separates visits to different NPCs.
+local function npcKey()
+    local guid = Automaton.call("UnitGUID", "npc")
+    local key = Automaton.readable(guid)
+    if key ~= nil then return key end
+    local questGuid = Automaton.call("UnitGUID", "questnpc")
+    key = Automaton.readable(questGuid)
+    if key ~= nil then return key end
+    return positive(Automaton.readable(Automaton.call("UnitCreatureID", "npc")))
+        or positive(Automaton.readable(Automaton.call("UnitCreatureID", "questnpc")))
+        or creatureIdOf(guid)
+        or creatureIdOf(questGuid)
+end
+
 local function paused()
-    local npc = Automaton.call("UnitGUID", "npc") or Automaton.call("UnitGUID", "questnpc")
-    return Quests.pause(pauseState, Automaton.now(), npc, Automaton.call("IsShiftKeyDown")) -- (1 or nil on an older client, true or false on a newer)
+    return Quests.pause(pauseState, Automaton.now(), npcKey(), Automaton.call("IsShiftKeyDown")) -- (1 or nil on an older client, true or false on a newer)
 end
 
 local REPEATABLE_OK = false -- repeatable quests (daily, weekly) are left to the player

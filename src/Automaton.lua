@@ -97,6 +97,14 @@ function Automaton.act(path, ...)
     return ok
 end
 
+-- A value the client will not let an addon read (a secret value): nil when it is, so callers never compare or store it.
+function Automaton.readable(value)
+    if value == nil then return nil end
+    local isSecret = Automaton.api("issecretvalue")
+    if type(isSecret) == "function" and isSecret(value) then return nil end
+    return value
+end
+
 -- The game's clock, or 0 when it cannot be asked.
 function Automaton.now()
     return Automaton.call("GetTime") or 0
