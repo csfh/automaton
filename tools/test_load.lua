@@ -111,9 +111,11 @@ for i, s in ipairs(w.settings) do
     labels[i] = s.name
     keys[i] = s.variable
     local on = not OFF[s.name]
-    local default = s.default
-    if type(default) == "function" then default = default() end -- (the game's Settings calls one for the value)
-    check(s.varType == "boolean" and default == on, s.name .. ": a checkbox, " .. (on and "on" or "off") .. " by default")
+    if s.variable == "Automaton_perCharacter" then -- (no default: the page's Defaults button leaves it alone)
+        check(s.varType == "boolean" and s.default == nil, s.name .. ": a checkbox, with no default")
+    else
+        check(s.varType == "boolean" and s.default == on, s.name .. ": a checkbox, " .. (on and "on" or "off") .. " by default")
+    end
     is(s.get(), on, s.name .. (on and ": on" or ": off"))
     check(type(w.controls[i].tooltip) == "string" and #w.controls[i].tooltip > 0, s.name .. ": has a tooltip")
 end
@@ -210,6 +212,18 @@ do -- a save with the flag on but no switches of its own (edited by hand): the s
     is(c.settings[2].get(), false, "... and reads it")
 end
 
+-- No setting's default or name is a function: the game calls those while it builds the setting, outside its own
+-- protection, and the tainted setting then taints every lookup of a setting (mouse clicks on every action button).
+do
+    local c = boot({}, { own = true, switches = {} })
+    c.fire("ADDON_LOADED", "Automaton")
+    for _, s in ipairs(c.settings) do
+        check(type(s.default) ~= "function", s.variable .. ": a plain default, not a function")
+        check(type(s.name) ~= "function", s.variable .. ": a plain name, not a function")
+    end
+    is(c.settings[1].default, nil, "this character only: no default, so the Defaults button leaves it alone")
+end
+
 -- The page's Defaults button, on a character with its own switches: every setting of the page to its default, in no
 -- set order (the game goes through them with pairs). Only this character's switches are reset.
 for _, order in ipairs({ "first", "last" }) do
@@ -220,13 +234,30 @@ for _, order in ipairs({ "first", "last" }) do
     for i, s in ipairs(c.settings) do list[i] = s end
     if order == "last" then table.insert(list, table.remove(list, 1)) end
     for _, s in ipairs(list) do
-        local default = s.default
+        local default = s.default -- (the game skips a setting with no default)
         if type(default) == "function" then default = default() end
-        if s.get() ~= default then s.set(default) end
+        if default ~= nil and s.get() ~= default then s.set(default) end
     end
     is(c.settings[1].get(), true, "Defaults (own setting " .. order .. "): still this character's own switches")
     local mine = c.env.AutomatonCharDB.switches
     check(mine.accept and mine.junk and not mine.guildRepair, "... its switches are at their defaults")
+    check(not shared.accept and not shared.junk and shared.guildRepair, "... the shared ones are left alone")
+end
+
+-- The same, on a character that turned this character only on during this session (it loaded with the shared set)
+for _, order in ipairs({ "first", "last" }) do
+    local shared = { accept = false, junk = false, guildRepair = true }
+    local c = boot(shared, nil)
+    c.fire("ADDON_LOADED", "Automaton")
+    c.settings[1].set(true)
+    local list = {}
+    for i, s in ipairs(c.settings) do list[i] = s end
+    if order == "last" then table.insert(list, table.remove(list, 1)) end
+    for _, s in ipairs(list) do
+        local default = s.default
+        if default ~= nil and s.get() ~= default then s.set(default) end
+    end
+    is(c.settings[1].get(), true, "Defaults after turning it on (" .. order .. "): still this character's own")
     check(not shared.accept and not shared.junk and shared.guildRepair, "... the shared ones are left alone")
 end
 
