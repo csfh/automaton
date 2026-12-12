@@ -30,7 +30,7 @@ Automaton.DEFAULTS = {
 
 -- The switches are shared by every character (AutomatonDB), unless a character has its own: "Settings for this
 -- character only" on the page. That character's own are in AutomatonCharDB (saved per character):
---   AutomatonCharDB = { own = true or false, switches = { accept = ..., ... }, lootRateSaved = "150" }
+--   AutomatonCharDB = { own = true or false, switches = { accept = ..., ... }, lootRateSaved = "150", lootRateSeen = true }
 -- `switches` is made from the shared ones the first time `own` goes on, and kept when it goes off (for the next time).
 
 local function fill(switches)
@@ -56,7 +56,8 @@ end
 
 -- Whether this character has its own switches.
 function Automaton.ownSettings()
-    return Automaton.character().own == true
+    local char = Automaton.character()
+    return char.own == true and type(char.switches) == "table"
 end
 
 -- Give this character its own switches (on: the shared ones copied, the first time) or go back to the shared ones.
@@ -72,8 +73,7 @@ end
 
 -- The switches in force for this character, with whatever is missing put in: its own, or the shared ones.
 function Automaton.db()
-    local char = Automaton.character()
-    if char.own == true and type(char.switches) == "table" then return fill(char.switches) end
+    if Automaton.ownSettings() then return fill(Automaton.character().switches) end
     return Automaton.account()
 end
 

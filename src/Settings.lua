@@ -53,8 +53,10 @@ function Automaton.registerSettings()
     if registered or not (Settings and Settings.RegisterVerticalLayoutCategory) then return end
     registered = true
     category = Settings.RegisterVerticalLayoutCategory("Automaton")
+    -- (its default is what it is now: the page's Defaults button resets the switches in force and never changes which
+    -- set is in force, or it could turn this off partway and reset the shared switches of every other character)
     local own = Settings.RegisterProxySetting(category, "Automaton_perCharacter", Settings.VarType.Boolean, OWN.label,
-        false,
+        function() return Automaton.ownSettings() end,
         function() return Automaton.ownSettings() end,
         function(on)
             Automaton.setOwnSettings(on)

@@ -111,7 +111,9 @@ for i, s in ipairs(w.settings) do
     labels[i] = s.name
     keys[i] = s.variable
     local on = not OFF[s.name]
-    check(s.varType == "boolean" and s.default == on, s.name .. ": a checkbox, " .. (on and "on" or "off") .. " by default")
+    local default = s.default
+    if type(default) == "function" then default = default() end -- (the game's Settings calls one for the value)
+    check(s.varType == "boolean" and default == on, s.name .. ": a checkbox, " .. (on and "on" or "off") .. " by default")
     is(s.get(), on, s.name .. (on and ": on" or ": off"))
     check(type(w.controls[i].tooltip) == "string" and #w.controls[i].tooltip > 0, s.name .. ": has a tooltip")
 end
@@ -198,6 +200,34 @@ do
     own.set(false)
     check(cv.autoLootDefault == "1" and cv.autoLootRate == "0", "back to the shared set (Fast loot on): on again")
     is(shared.loot, true, "... the shared Fast loot was never touched")
+end
+
+do -- a save with the flag on but no switches of its own (edited by hand): the shared ones, and the page says so
+    local shared = { accept = false }
+    local c = boot(shared, { own = true })
+    c.fire("ADDON_LOADED", "Automaton")
+    is(c.settings[1].get(), false, "own on but no switches: the page shows the shared set")
+    is(c.settings[2].get(), false, "... and reads it")
+end
+
+-- The page's Defaults button, on a character with its own switches: every setting of the page to its default, in no
+-- set order (the game goes through them with pairs). Only this character's switches are reset.
+for _, order in ipairs({ "first", "last" }) do
+    local shared = { accept = false, junk = false, guildRepair = true }
+    local c = boot(shared, { own = true, switches = { accept = false, junk = false, guildRepair = true } })
+    c.fire("ADDON_LOADED", "Automaton")
+    local list = {}
+    for i, s in ipairs(c.settings) do list[i] = s end
+    if order == "last" then table.insert(list, table.remove(list, 1)) end
+    for _, s in ipairs(list) do
+        local default = s.default
+        if type(default) == "function" then default = default() end
+        if s.get() ~= default then s.set(default) end
+    end
+    is(c.settings[1].get(), true, "Defaults (own setting " .. order .. "): still this character's own switches")
+    local mine = c.env.AutomatonCharDB.switches
+    check(mine.accept and mine.junk and not mine.guildRepair, "... its switches are at their defaults")
+    check(not shared.accept and not shared.junk and shared.guildRepair, "... the shared ones are left alone")
 end
 
 print(("%d passed, %d failed"):format(passed, failed))

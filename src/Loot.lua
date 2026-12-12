@@ -173,7 +173,7 @@ local pending = false -- a change of the settings waits for the end of combat
 -- The game keeps Auto Loot (autoLootDefault) for the whole account and its rate (autoLootRate) for each character, so
 -- their earlier values are kept the same way: AutomatonDB.lootSaved and AutomatonCharDB.lootRateSaved. (Automaton
 -- 0.10 kept the rate in lootSaved too: that one is the rate from before Automaton, lootRateBefore, for a character
--- whose rate is still the 0 it set.)
+-- whose rate is still the 0 it set. Only at a character's first sync since (lootRateSeen): a 0 after that is not ours.)
 function Loot.sync()
     if Automaton.call("InCombatLockdown") then
         pending = true
@@ -186,12 +186,14 @@ function Loot.sync()
         account.lootSaved.autoLootRate = nil
     end
     local rate = cvar("autoLootRate")
+    local before = not char.lootRateSeen and rate == "0" and account.lootRateBefore or nil
+    char.lootRateSeen = true
     if Automaton.db().loot then
         if account.lootSaved == nil then account.lootSaved = { autoLootDefault = cvar("autoLootDefault") } end
         setCVar("autoLootDefault", "1")
         if rate ~= nil then
             if char.lootRateSaved == nil then
-                char.lootRateSaved = (rate == "0" and account.lootRateBefore) or rate
+                char.lootRateSaved = before or rate
             end
             setCVar("autoLootRate", "0")
         end
@@ -203,8 +205,8 @@ function Loot.sync()
         if char.lootRateSaved ~= nil then
             setCVar("autoLootRate", char.lootRateSaved)
             char.lootRateSaved = nil
-        elseif rate == "0" and account.lootRateBefore ~= nil then
-            setCVar("autoLootRate", account.lootRateBefore)
+        elseif before ~= nil then
+            setCVar("autoLootRate", before)
         end
     end
 end

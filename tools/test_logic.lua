@@ -1481,6 +1481,14 @@ do -- auto loot across characters: Auto Loot is the account's, its rate each cha
     local stale = bootShared({ cvars = { autoLootDefault = "0", autoLootRate = "0" },
         saved = { loot = false, lootRateBefore = "150" } })
     is(stale.cvars.autoLootRate, "150", "a rate of 0 left from 0.10, Fast loot off: the rate from before")
+    -- ... only once: a 0 the player (or another addon) sets after that is theirs
+    local seen = bootShared({ cvars = { autoLootDefault = "0", autoLootRate = "0" },
+        saved = { loot = false, lootRateBefore = "150" }, char = { lootRateSeen = true } })
+    is(seen.cvars.autoLootRate, "0", "a 0 set after the first sync is left alone")
+    local mine = bootShared({ cvars = { autoLootDefault = "0", autoLootRate = "0" },
+        saved = { loot = true, lootRateBefore = "150" }, char = { lootRateSeen = true } })
+    switch(mine, "loot", false)
+    is(mine.cvars.autoLootRate, "0", "... and is what Fast loot puts back")
 end
 
 --------------------------------------------------------------------------------
