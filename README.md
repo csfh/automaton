@@ -32,8 +32,14 @@ Automaton does the chores at the quest giver, the mailbox and in your bags:
 
 Hold **Shift** as you talk to an NPC or open the mailbox or a vendor to do that visit yourself. Each chore has a switch on
 Automaton's page in the game's Settings, under AddOns (its line in the game's Addon Compartment, by the minimap,
-opens it); all are on at first. What it did is said in one chat line
+opens it); all are on at first but Repair with guild funds. What it did is said in one chat line
 ("accepted …", "mail: collected …").
+
+The switches are shared by all your characters at first. Turn on **Settings for this character only** at the top of
+the page to give one character its own: they start as a copy of the shared ones, and changing them leaves your other
+characters alone. Turned off, that character uses the shared switches again (its own are kept for the next time). The
+earlier auto loot settings that Fast loot puts back are kept the way the game keeps them: Auto Loot for the account,
+its pace for each character.
 
 ## Installing
 

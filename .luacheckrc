@@ -1,9 +1,9 @@
 std = "lua51"
 max_line_length = false
 
--- The addon's own global: its saved settings.
+-- The addon's own globals: its saved settings (shared, and per character).
 globals = {
-    "AutomatonDB",
+    "AutomatonDB", "AutomatonCharDB",
     -- its line in the game's Addon Compartment (the TOC names these)
     "Automaton_OnAddonCompartmentClick", "Automaton_OnAddonCompartmentEnter", "Automaton_OnAddonCompartmentLeave",
 }

@@ -1,6 +1,7 @@
--- Settings: Automaton's page in the game's own Settings (Options > AddOns): a switch per chore, all on at first.
+-- Settings: Automaton's page in the game's own Settings (Options > AddOns): first whether this character has its own
+-- switches, then a switch per chore, all on at first but Repair with guild funds.
 --
---   Automaton.registerSettings()   adds the page (at ADDON_LOADED: Events.lua; the switches read AutomatonDB)
+--   Automaton.registerSettings()   adds the page (at ADDON_LOADED: Events.lua; the switches read Automaton.db())
 
 local _, Automaton = ...
 
@@ -38,13 +39,31 @@ local SWITCHES = {
           "lower rank you keep on another button on purpose stays. Never in combat: it waits for combat to end." },
 }
 
+-- The first switch on the page: this character's own switches, or the ones every character shares (Automaton.lua).
+local OWN = { label = "Settings for this character only",
+    tip = "On: the switches below are this character's own, and changing them leaves your other characters alone. " ..
+        "They start as a copy of the shared ones. Off: this character uses the shared switches again (its own are " ..
+        "kept for the next time you turn this on)." }
+
 local registered = false
 local category -- the page, once registered
+local shown = {} -- the switches' settings, to show the other set when this character's settings change
 
 function Automaton.registerSettings()
     if registered or not (Settings and Settings.RegisterVerticalLayoutCategory) then return end
     registered = true
     category = Settings.RegisterVerticalLayoutCategory("Automaton")
+    local own = Settings.RegisterProxySetting(category, "Automaton_perCharacter", Settings.VarType.Boolean, OWN.label,
+        false,
+        function() return Automaton.ownSettings() end,
+        function(on)
+            Automaton.setOwnSettings(on)
+            for _, setting in ipairs(shown) do
+                if setting.NotifyUpdate then setting:NotifyUpdate() end
+            end
+            Automaton.Loot.sync() -- (Fast loot may be set the other way in the other set)
+        end)
+    Settings.CreateCheckbox(category, own, OWN.tip)
     for _, switch in ipairs(SWITCHES) do
         local key = switch.key
         local setting = Settings.RegisterProxySetting(category, "Automaton_" .. key, Settings.VarType.Boolean,
@@ -55,6 +74,7 @@ function Automaton.registerSettings()
                 if switch.changed then switch.changed() end
             end)
         Settings.CreateCheckbox(category, setting, switch.tip)
+        shown[#shown + 1] = setting
     end
     Settings.RegisterAddOnCategory(category)
 end

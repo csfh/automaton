@@ -3,7 +3,7 @@
 -- What makes it fast:
 --   * The engine's own auto loot takes one slot per tick of the autoLootRate setting (150 ms by default). The setting
 --     is put at 0, and the game's Auto Loot setting (autoLootDefault) on, while the switch is on; their earlier values
---     are kept in AutomatonDB and put back when it is switched off.
+--     are kept (AutomatonDB, AutomatonCharDB: Loot.sync) and put back when it is switched off.
 --   * LOOT_READY is the first word that a loot window is coming, before the window opens (LOOT_OPENED). Every slot is
 --     asked for there, at once, from the last to the first (taking one does not move the ones before it), so the server
 --     gets every request in the same moment: what is left is its round trip.
@@ -168,23 +168,44 @@ function Loot.running() return run ~= nil end
 local pending = false -- a change of the settings waits for the end of combat
 
 -- The game's settings for auto loot, as the switch says: on, the fastest (earlier values kept); off, put back.
--- At login, when the switch changes, and after combat if one had to wait.
+-- At login, when the switch changes (or this character's settings do), and after combat if one had to wait.
+--
+-- The game keeps Auto Loot (autoLootDefault) for the whole account and its rate (autoLootRate) for each character, so
+-- their earlier values are kept the same way: AutomatonDB.lootSaved and AutomatonCharDB.lootRateSaved. (Automaton
+-- 0.10 kept the rate in lootSaved too: that one is the rate from before Automaton, lootRateBefore, for a character
+-- whose rate is still the 0 it set.)
 function Loot.sync()
     if Automaton.call("InCombatLockdown") then
         pending = true
         return
     end
     pending = false
-    local db = Automaton.db()
-    if db.loot then
-        if db.lootSaved == nil then
-            db.lootSaved = { autoLootDefault = cvar("autoLootDefault"), autoLootRate = cvar("autoLootRate") }
-        end
+    local account, char = Automaton.account(), Automaton.character()
+    if type(account.lootSaved) == "table" and account.lootSaved.autoLootRate ~= nil then
+        if account.lootRateBefore == nil then account.lootRateBefore = account.lootSaved.autoLootRate end
+        account.lootSaved.autoLootRate = nil
+    end
+    local rate = cvar("autoLootRate")
+    if Automaton.db().loot then
+        if account.lootSaved == nil then account.lootSaved = { autoLootDefault = cvar("autoLootDefault") } end
         setCVar("autoLootDefault", "1")
-        if cvar("autoLootRate") ~= nil then setCVar("autoLootRate", "0") end
-    elseif db.lootSaved then
-        for name, value in pairs(db.lootSaved) do setCVar(name, value) end
-        db.lootSaved = nil
+        if rate ~= nil then
+            if char.lootRateSaved == nil then
+                char.lootRateSaved = (rate == "0" and account.lootRateBefore) or rate
+            end
+            setCVar("autoLootRate", "0")
+        end
+    else
+        if type(account.lootSaved) == "table" then
+            if account.lootSaved.autoLootDefault ~= nil then setCVar("autoLootDefault", account.lootSaved.autoLootDefault) end
+            account.lootSaved = nil
+        end
+        if char.lootRateSaved ~= nil then
+            setCVar("autoLootRate", char.lootRateSaved)
+            char.lootRateSaved = nil
+        elseif rate == "0" and account.lootRateBefore ~= nil then
+            setCVar("autoLootRate", account.lootRateBefore)
+        end
     end
 end
 

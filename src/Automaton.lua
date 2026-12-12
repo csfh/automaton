@@ -1,5 +1,5 @@
 -- Automaton: the chores at the quest giver, the mailbox and in the bags, done for you.
---   Automaton.lua  this file: the namespace, the saved settings, chat output, the one lookup the chores use for the game
+--   Automaton.lua  this file: the namespace, the saved settings (shared, or per character), chat output, the one lookup the chores use for the game
 --   Quests.lua     accepts and hands in quests, and picks an NPC's only chat option (pure decisions: Quests.mayTurnIn,
 --                  pick, pause, gossipOption)
 --   Loot.lua       auto loots as fast as the client allows (pure: Loot.slotsToTake)
@@ -13,8 +13,8 @@
 
 local _, Automaton = ...
 
--- The switches, saved in AutomatonDB, all on at first. (Keys from Automaton 0.4 and before, such as acceptQuests, may
--- still be in the file: they are not read.)
+-- The switches, saved in AutomatonDB (or per character: below), all on at first but guildRepair. (Keys from
+-- Automaton 0.4 and before, such as acceptQuests, may still be in the file: they are not read.)
 Automaton.DEFAULTS = {
     accept = true,     -- open and accept the quests an NPC offers
     turnIn = true,     -- hand in finished quests (never one with a reward to choose, one that costs gold, or a repeatable one)
@@ -28,13 +28,53 @@ Automaton.DEFAULTS = {
     ranks = true,      -- put a newly trained rank of a spell in place of the rank used on the action bars
 }
 
--- The saved settings, with whatever is missing put in. Valid once the addon has loaded (ADDON_LOADED for "Automaton").
-function Automaton.db()
-    AutomatonDB = type(AutomatonDB) == "table" and AutomatonDB or {}
+-- The switches are shared by every character (AutomatonDB), unless a character has its own: "Settings for this
+-- character only" on the page. That character's own are in AutomatonCharDB (saved per character):
+--   AutomatonCharDB = { own = true or false, switches = { accept = ..., ... }, lootRateSaved = "150" }
+-- `switches` is made from the shared ones the first time `own` goes on, and kept when it goes off (for the next time).
+
+local function fill(switches)
     for key, value in pairs(Automaton.DEFAULTS) do
-        if AutomatonDB[key] == nil then AutomatonDB[key] = value end
+        if switches[key] == nil then switches[key] = value end
     end
-    return AutomatonDB
+    return switches
+end
+
+-- The shared settings, with whatever is missing put in. Valid once the addon has loaded (ADDON_LOADED for
+-- "Automaton"). Also what is not a switch and belongs to the whole account (Loot.lua: lootSaved).
+function Automaton.account()
+    AutomatonDB = type(AutomatonDB) == "table" and AutomatonDB or {}
+    return fill(AutomatonDB)
+end
+
+-- This character's table (never nil): `own`, its own `switches` once it has had them, and what belongs to this
+-- character alone (Loot.lua: lootRateSaved).
+function Automaton.character()
+    AutomatonCharDB = type(AutomatonCharDB) == "table" and AutomatonCharDB or {}
+    return AutomatonCharDB
+end
+
+-- Whether this character has its own switches.
+function Automaton.ownSettings()
+    return Automaton.character().own == true
+end
+
+-- Give this character its own switches (on: the shared ones copied, the first time) or go back to the shared ones.
+function Automaton.setOwnSettings(on)
+    local char = Automaton.character()
+    if on and type(char.switches) ~= "table" then
+        local shared, copy = Automaton.account(), {}
+        for key in pairs(Automaton.DEFAULTS) do copy[key] = shared[key] end
+        char.switches = copy
+    end
+    char.own = on and true or false
+end
+
+-- The switches in force for this character, with whatever is missing put in: its own, or the shared ones.
+function Automaton.db()
+    local char = Automaton.character()
+    if char.own == true and type(char.switches) == "table" then return fill(char.switches) end
+    return Automaton.account()
 end
 
 -- One line in the chat.

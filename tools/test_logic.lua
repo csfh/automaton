@@ -53,8 +53,8 @@ local function newSettings(game)
 end
 
 -- A fresh fake game and the whole addon loaded into it, as the game does: the files in TOC order, ADDON_LOADED, then
--- (unless opts.login == false) PLAYER_LOGIN. `game` is what the tests set up and read back; opts.cvars and opts.saved
--- are the game's settings and AutomatonDB from before (a /reload).
+-- (unless opts.login == false) PLAYER_LOGIN. `game` is what the tests set up and read back; opts.cvars, opts.saved and
+-- opts.char are the game's settings, AutomatonDB and AutomatonCharDB from before (a /reload).
 local function boot(opts)
     opts = opts or {}
     local game = {
@@ -320,6 +320,7 @@ local function boot(opts)
     env._G = env
     env.Settings = newSettings(game)
     env.AutomatonDB = opts.saved
+    env.AutomatonCharDB = opts.char
 
     -- An event from the game: to every frame listening to it, with the game's arguments, as the game sends it. An event
     -- nothing listens to is a test that does what the game cannot (a FAIL), and so is a handler that fails (Events.lua
@@ -1430,11 +1431,12 @@ do -- the game's auto loot settings: on and fastest while the switch is on, put 
     local first, firstEnv = bootShared({ cvars = { autoLootDefault = "0", autoLootRate = "150" } })
     is(first.cvars.autoLootDefault, "1", "at login: Auto Loot on")
     is(first.cvars.autoLootRate, "0", "its rate 0")
-    local game, _, A = bootShared({ cvars = first.cvars, saved = firstEnv.AutomatonDB }) -- (a /reload: login again)
-    is(A.db().lootSaved.autoLootRate, "150", "the earlier values are kept once, not overwritten by ours")
+    local game, _, A = bootShared({ cvars = first.cvars, saved = firstEnv.AutomatonDB, char = firstEnv.AutomatonCharDB }) -- (a /reload: login again)
+    is(A.account().lootSaved.autoLootDefault, "0", "the earlier Auto Loot is kept once, for the account (as the game keeps it)")
+    is(A.character().lootRateSaved, "150", "... the earlier rate for the character (as the game keeps it), not overwritten by ours")
     switch(game, "loot", false)
     check(game.cvars.autoLootDefault == "0" and game.cvars.autoLootRate == "150", "switched off: put back")
-    is(A.db().lootSaved, nil, "... and forgotten")
+    check(A.account().lootSaved == nil and A.character().lootRateSaved == nil, "... and forgotten")
     game.cvars = { autoLootDefault = "1" } -- a client without autoLootRate
     switch(game, "loot", true)
     is(game.cvars.autoLootRate, nil, "a setting the client does not have is not made up")
@@ -1445,6 +1447,40 @@ do -- the game's auto loot settings: on and fastest while the switch is on, put 
     game.combat = false
     game.fire("PLAYER_REGEN_ENABLED")
     is(game.cvars.autoLootDefault, "1", "... and are put back after it")
+end
+
+do -- auto loot across characters: Auto Loot is the account's, its rate each character's
+    -- Automaton 0.10 kept both earlier values in AutomatonDB.lootSaved: the rate from there is the one from before
+    -- Automaton, for a character whose rate is still the 0 it set
+    local saved = { loot = true, lootSaved = { autoLootDefault = "0", autoLootRate = "150" } }
+    local old = bootShared({ cvars = { autoLootDefault = "1", autoLootRate = "0" }, saved = saved })
+    is(saved.lootSaved.autoLootRate, nil, "a save from 0.10: the rate leaves lootSaved")
+    is(saved.lootRateBefore, "150", "... kept as the rate from before Automaton")
+    is(saved.lootSaved.autoLootDefault, "0", "... the earlier Auto Loot stays")
+    switch(old, "loot", false)
+    check(old.cvars.autoLootDefault == "0" and old.cvars.autoLootRate == "150", "switched off: both put back")
+
+    -- two characters of one account: A shares Fast loot (on), B has its own switches with Fast loot off
+    local account = { loot = true }
+    local cvarsA = { autoLootDefault = "0", autoLootRate = "150" }
+    local _, aEnv = bootShared({ cvars = cvarsA, saved = account })
+    check(cvarsA.autoLootDefault == "1" and cvarsA.autoLootRate == "0", "A logs in: Auto Loot on, A's rate 0")
+    local charB = { own = true, switches = { loot = false } }
+    local cvarsB = { autoLootDefault = cvarsA.autoLootDefault, autoLootRate = "100" } -- (Auto Loot is the account's)
+    local _, _, B = bootShared({ cvars = cvarsB, saved = aEnv.AutomatonDB, char = charB })
+    is(cvarsB.autoLootDefault, "0", "B logs in, its Fast loot off: the account's Auto Loot as it was before")
+    is(cvarsB.autoLootRate, "100", "... B's own rate left alone")
+    is(B.character().lootRateSaved, nil, "... nothing kept for B")
+    local cvarsA2 = { autoLootDefault = cvarsB.autoLootDefault, autoLootRate = cvarsA.autoLootRate }
+    local a2 = bootShared({ cvars = cvarsA2, saved = account, char = aEnv.AutomatonCharDB })
+    check(cvarsA2.autoLootDefault == "1" and cvarsA2.autoLootRate == "0", "A again: on and fastest")
+    switch(a2, "loot", false)
+    check(cvarsA2.autoLootDefault == "0" and cvarsA2.autoLootRate == "150", "A switched off: A's own rate back, not B's")
+
+    -- a character that kept the 0 from 0.10 (its rate was not put back then), with Fast loot off: put back
+    local stale = bootShared({ cvars = { autoLootDefault = "0", autoLootRate = "0" },
+        saved = { loot = false, lootRateBefore = "150" } })
+    is(stale.cvars.autoLootRate, "150", "a rate of 0 left from 0.10, Fast loot off: the rate from before")
 end
 
 --------------------------------------------------------------------------------

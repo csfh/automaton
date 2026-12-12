@@ -1,5 +1,6 @@
 -- Offline smoke test: every file in Automaton.toc loads into a small stub game, the events a session sends are
--- listened to, and the page in the game's Settings has its ten switches, all on at first but Repair with guild funds.
+-- listened to, and the page in the game's Settings has its eleven switches: Settings for this character only (off at
+-- first), then one per chore, all on at first but Repair with guild funds.
 --   lua5.1 tools/test_load.lua
 
 local here = (arg and arg[0] or ""):match("^(.*)/[^/]*$") or "."
@@ -22,13 +23,15 @@ is(table.concat(files, ","), "Automaton.lua,Loot.lua,Mail.lua,Quests.lua,Contain
 is(meta.Dependencies, nil, "no dependency: Automaton stands alone")
 is(meta.AddonCompartmentFunc, "Automaton_OnAddonCompartmentClick", "a line in the Addon Compartment (checked in full: wow/tools/check_compartment.lua)")
 is(meta.SavedVariables, "AutomatonDB", "its switches are saved")
+is(meta.SavedVariablesPerCharacter, "AutomatonCharDB", "... and a character's own, apart")
 
 -- The stub game: frames that keep their events and scripts, and the game's Settings (as Treasure's test has it).
-local function boot(saved)
+local function boot(saved, char)
     local frames, printed, categories, settings, controls = {}, {}, {}, {}, {}
     local env = setmetatable({}, { __index = _G })
     env._G = env
     env.AutomatonDB = saved
+    env.AutomatonCharDB = char
     env.print = function(text) printed[#printed + 1] = text end
     env.CreateFrame = function()
         local f = { events = {}, scripts = {} }
@@ -51,7 +54,9 @@ local function boot(saved)
             return c
         end,
         RegisterProxySetting = function(_, variable, varType, name, default, get, set)
-            local s = { variable = variable, varType = varType, name = name, default = default, get = get, set = set }
+            local s = { variable = variable, varType = varType, name = name, default = default, get = get, set = set,
+                notified = 0 }
+            function s:NotifyUpdate() self.notified = self.notified + 1 end
             settings[#settings + 1] = s
             return s
         end,
@@ -98,27 +103,29 @@ is(#w.categories, 0, "another addon's load does nothing")
 w.fire("ADDON_LOADED", "Automaton")
 is(#w.categories, 1, "one page in the game's Settings")
 check(w.categories[1].name == "Automaton" and w.categories[1].added, "... named Automaton, under AddOns")
-is(#w.controls, 10, "ten switches")
+is(#w.controls, 11, "eleven switches")
+-- (off at first: the guild's money, and a character's own switches)
+local OFF = { ["Repair with guild funds"] = true, ["Settings for this character only"] = true }
 local labels, keys = {}, {}
 for i, s in ipairs(w.settings) do
     labels[i] = s.name
     keys[i] = s.variable
-    local on = s.name ~= "Repair with guild funds" -- (the guild's money: off at first)
+    local on = not OFF[s.name]
     check(s.varType == "boolean" and s.default == on, s.name .. ": a checkbox, " .. (on and "on" or "off") .. " by default")
     is(s.get(), on, s.name .. (on and ": on" or ": off"))
     check(type(w.controls[i].tooltip) == "string" and #w.controls[i].tooltip > 0, s.name .. ": has a tooltip")
 end
-is(table.concat(labels, ","), "Accept quests,Hand in quests,Pick the only chat option,Take mail,Open containers,Fast loot," ..
+is(table.concat(labels, ","), "Settings for this character only,Accept quests,Hand in quests,Pick the only chat option,Take mail,Open containers,Fast loot," ..
     "Sell junk,Repair,Repair with guild funds,Update spell ranks",
     "the switches, in order")
 is(table.concat(keys, ","),
-    "Automaton_accept,Automaton_turnIn,Automaton_gossip,Automaton_mail,Automaton_containers,Automaton_loot," ..
+    "Automaton_perCharacter,Automaton_accept,Automaton_turnIn,Automaton_gossip,Automaton_mail,Automaton_containers,Automaton_loot," ..
     "Automaton_junk,Automaton_repair,Automaton_guildRepair,Automaton_ranks",
     "their variables")
 
-w.settings[3].set(false)
+w.settings[4].set(false)
 is(w.env.AutomatonDB.gossip, false, "a switch writes its setting")
-is(w.settings[3].get(), false, "... and reads it back")
+is(w.settings[4].get(), false, "... and reads it back")
 
 w.fire("PLAYER_LOGIN")
 w.fire("GOSSIP_SHOW")
@@ -132,16 +139,65 @@ is(w.env.SLASH_AUTOMATON1, nil, "no slash command")
 local cvars = { autoLootDefault = "0", autoLootRate = "150" }
 w.env.C_CVar = { GetCVar = function(n) return cvars[n] end, SetCVar = function(n, v) cvars[n] = tostring(v) end }
 w.env.AutomatonDB.lootSaved = nil
+w.env.AutomatonCharDB.lootRateSaved = nil
 w.ns.Loot.sync()
 check(cvars.autoLootDefault == "1" and cvars.autoLootRate == "0", "Fast loot on: Auto Loot on, its rate 0")
-w.settings[6].set(false)
+w.settings[7].set(false)
 check(cvars.autoLootDefault == "0" and cvars.autoLootRate == "150", "switched off on the page: the earlier settings are back")
 
 -- an older save (Automaton 0.4, its own keys) does not switch anything off
 local old = boot({ acceptQuests = false, turnInQuests = false, openContainers = false, quiet = true, alwaysSell = {} })
 old.fire("ADDON_LOADED", "Automaton")
 for _, s in ipairs(old.settings) do
-    is(s.get(), s.name ~= "Repair with guild funds", "an older save: " .. s.name .. " as at first")
+    is(s.get(), not OFF[s.name], "an older save: " .. s.name .. " as at first")
+end
+
+-- Settings for this character only: the switches below become this character's, then go back to the shared ones
+do
+    local shared = { accept = false, loot = true }
+    local c = boot(shared, nil) -- (a character from before: nothing saved for it)
+    c.fire("ADDON_LOADED", "Automaton")
+    local cv = { autoLootDefault = "0", autoLootRate = "150" } -- (the game's auto loot settings, before Automaton)
+    c.env.C_CVar = { GetCVar = function(n) return cv[n] end, SetCVar = function(n, v) cv[n] = tostring(v) end }
+    local byName = {}
+    for _, s in ipairs(c.settings) do byName[s.variable] = s end
+    local own, accept = byName.Automaton_perCharacter, byName.Automaton_accept
+    is(own.get(), false, "a character from before: the shared switches")
+    is(accept.get(), false, "... as they were")
+
+    own.set(true)
+    is(c.env.AutomatonCharDB.own, true, "on: saved for this character")
+    is(accept.get(), false, "... its switches start as a copy of the shared ones")
+    local notified = 0
+    for _, s in ipairs(c.settings) do if s ~= own and s.notified == 1 then notified = notified + 1 end end
+    is(notified, 10, "... and every switch on the page shows them")
+
+    accept.set(true)
+    is(accept.get(), true, "a switch changed now")
+    is(c.env.AutomatonCharDB.switches.accept, true, "... is this character's")
+    is(shared.accept, false, "... and the shared one is left alone")
+
+    own.set(false)
+    is(accept.get(), false, "off: the shared switches again")
+    is(c.env.AutomatonCharDB.switches.accept, true, "... this character's own are kept")
+    own.set(true)
+    is(accept.get(), true, "on again: its own, as it left them")
+
+    local other = boot(shared, nil) -- (another character, the same account)
+    other.fire("ADDON_LOADED", "Automaton")
+    is(other.settings[1].get(), false, "another character: the shared switches")
+    is(other.settings[2].get(), false, "... untouched by the first one's")
+
+    -- Fast loot set the other way in the two sets: switching sets puts the game's auto loot settings right
+    own.set(false)
+    c.ns.Loot.sync() -- (shared: Fast loot on)
+    check(cv.autoLootDefault == "1" and cv.autoLootRate == "0", "shared Fast loot on: Auto Loot on, its rate 0")
+    own.set(true)
+    byName.Automaton_loot.set(false)
+    check(cv.autoLootDefault == "0" and cv.autoLootRate == "150", "this character's Fast loot off: put back")
+    own.set(false)
+    check(cv.autoLootDefault == "1" and cv.autoLootRate == "0", "back to the shared set (Fast loot on): on again")
+    is(shared.loot, true, "... the shared Fast loot was never touched")
 end
 
 print(("%d passed, %d failed"):format(passed, failed))
